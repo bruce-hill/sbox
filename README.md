@@ -18,3 +18,42 @@ trust the company that makes the coding agent to not snoop around in your
 that happening using `sbox claude`, etc. to limit the agents to only working in
 the current directory, while still allowing some basic readonly access to other
 parts of your filesystem like `/usr/local/bin`, etc.
+
+## Configuration
+
+Configuration lives in `${XDG_CONFIG_HOME:-~/.config}/sbox/`. `make install`
+copies the defaults from `config/` there without overwriting any files you have
+already edited. (If that directory doesn't exist, `sbox` uses the `config/`
+directory next to the script.)
+
+- `default` is applied to every command.
+- `commands/NAME` is applied when running `NAME`. A trailing version number is
+  ignored, so `sbox python3.12` falls back to `commands/python`.
+
+Each line is a directive:
+
+| Directive        | Meaning                                                  |
+|------------------|----------------------------------------------------------|
+| `r PATH`         | Read-only bind (skipped if it doesn't exist)             |
+| `rw PATH`        | Read-write bind (skipped if it doesn't exist)            |
+| `tmpfs PATH`     | Empty, writable tmpfs                                    |
+| `rpath VAR [DEFAULT]`  | Read-only bind each path in colon-separated `$VAR` (or `DEFAULT` if it is unset or empty) |
+| `rwpath VAR [DEFAULT]` | Like `rpath`, but read-write |
+| `env VAR`        | Pass `$VAR` through if it is set                         |
+| `env VAR=VALUE`  | Set `VAR` inside the sandbox                             |
+| `include NAME`   | Also load `commands/NAME`                                |
+
+For example, `~/.config/sbox/commands/foo`:
+
+```
+# Settings for foo
+r ~/.config/foo
+rw ~/.cache/foo
+env FOO_HOME
+include git
+```
+
+Paths and defaults may start with `~`; `env` values are used literally.
+Mounts are applied in order (`default` first, then `commands/NAME`), so later
+lines go on top of earlier ones.
+Lines starting with `#` are comments.

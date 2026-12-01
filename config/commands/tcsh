@@ -1,0 +1,3 @@
+r ~/.tcshrc
+r ~/.cshrc
+r ~/.login

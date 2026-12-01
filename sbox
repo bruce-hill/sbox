@@ -7,6 +7,12 @@ set -euo pipefail
 
 WORKSPACE="$(realpath "$PWD")"
 
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/sbox"
+if [ ! -d "$CONFIG_DIR" ]; then
+  # Fall back to the defaults shipped alongside the script (e.g. running from the repo)
+  CONFIG_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/config"
+fi
+
 usage() {
   cat <<EOF
 Usage: sbox [OPTIONS] CMD [ARGS...]
@@ -17,12 +23,13 @@ Options:
   -h, --help    Show this help message and exit
   --home        Enable access to \$HOME (otherwise \$HOME is an empty tmpfs)
 
-Supported Tools (with specialized bindings):
-  Shells: bash, sh, dash, zsh, fish, ksh, tcsh, csh, pwsh
-  Editors: vi, vim, nvim
-  VCS: git, ssh, jj
-  Languages: python, perl, go, lua, node, npm, yarn, pnpm, cargo, rust, ruby, gem, bundle, java, mvn, gradle
-  Other: claude, curl, bat, delta
+Configuration is read from $CONFIG_DIR:
+  default            Applied to every command
+  commands/NAME      Applied when running NAME (a trailing version number is
+                     ignored, so python3.12 falls back to commands/python)
+
+Configured commands:
+$(for f in "$CONFIG_DIR"/commands/*; do printf '%s ' "${f##*/}"; done | fold -s -w 76 | sed 's/^/  /')
 
 Examples:
   sbox bash
@@ -36,9 +43,97 @@ EOF
 }
 
 ENV=()
-TMPFS_BINDS=()
-RW_BINDS=()
-RO_BINDS=(/usr /bin /lib /lib64 /etc /opt /var/lib /sys/class/power_supply /sys/devices "$HOME/.gitconfig" "$HOME/.local/lib" "$HOME/.local/bin" "$HOME/.local/libexec" "$HOME/.local/include" "$HOME/.local/share")
+# bwrap mount arguments, applied in order so later mounts go on top of earlier ones
+MOUNTS=()
+HOME_ACCESS=
+
+# Expand a leading ~ to $HOME
+expand_home() {
+  # shellcheck disable=SC2088
+  if [[ "$1" == "~" || "$1" == "~/"* ]]; then
+    printf '%s' "$HOME${1:1}"
+  else
+    printf '%s' "$1"
+  fi
+}
+
+# Add a mount: r (read-only bind), rw (read-write bind) or tmpfs. Binds of missing paths are skipped.
+add_mount() {
+  local mode="$1" path="$2"
+  case "$mode" in
+    tmpfs) MOUNTS+=(--tmpfs "$path") ;;
+    r) if [ -e "$path" ]; then MOUNTS+=(--ro-bind "$path" "$path"); fi ;;
+    rw) if [ -e "$path" ]; then MOUNTS+=(--bind "$path" "$path"); fi ;;
+  esac
+}
+
+# Bind each path in a colon-separated PATH_VAL with the given mode (r or rw)
+add_path_binds() {
+  local mode="$1" path_val="$2"
+  [ -z "$path_val" ] && return
+  IFS=':' read -ra ADDR <<< "$path_val"
+  for p in "${ADDR[@]}"; do
+    if [ -L "$p" ]; then
+      p="$(realpath "$p")"
+    fi
+    add_mount "$mode" "$p"
+  done
+}
+
+# Find the config file for a command: commands/NAME, or NAME minus a trailing version
+command_config() {
+  local name="${1##*/}"
+  if [ -f "$CONFIG_DIR/commands/$name" ]; then
+    echo "$CONFIG_DIR/commands/$name"
+  elif [[ "$name" =~ ^(.*[^0-9.-])[0-9.-]+$ ]] && [ -f "$CONFIG_DIR/commands/${BASH_REMATCH[1]}" ]; then
+    echo "$CONFIG_DIR/commands/${BASH_REMATCH[1]}"
+  fi
+}
+
+declare -A LOADED=()
+load_config() {
+  local file="$1" directive arg val name line_no=0
+  [ -n "${LOADED[$file]:-}" ] && return 0
+  LOADED[$file]=1
+  while read -r directive arg || [ -n "$directive" ]; do
+    line_no=$((line_no + 1))
+    [[ -z "$directive" || "$directive" == \#* ]] && continue
+    case "$directive" in
+      r|rw|tmpfs)
+        add_mount "$directive" "$(expand_home "$arg")"
+        ;;
+      rpath|rwpath)
+        # rpath VAR [DEFAULT]: DEFAULT is used when $VAR is unset or empty
+        read -r name val <<< "$arg"
+        if [ -n "${!name:-}" ]; then
+          val="${!name}"
+        else
+          val="$(expand_home "$val")"
+        fi
+        add_path_binds "${directive%path}" "$val"
+        ;;
+      env)
+        if [[ "$arg" == *=* ]]; then
+          ENV+=(--setenv "${arg%%=*}" "${arg#*=}")
+        elif [ -n "${!arg:-}" ]; then
+          ENV+=(--setenv "$arg" "${!arg}")
+        fi
+        ;;
+      include)
+        if [ ! -f "$CONFIG_DIR/commands/$arg" ]; then
+          echo "sbox: $file:$line_no: no such config to include: $arg" >&2
+          exit 1
+        fi
+        load_config "$CONFIG_DIR/commands/$arg"
+        ;;
+      *)
+        echo "sbox: $file:$line_no: unknown directive: $directive" >&2
+        exit 1
+        ;;
+    esac
+  done < "$file"
+  return 0
+}
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -47,7 +142,7 @@ while [[ $# -gt 0 ]]; do
       exit 0
       ;;
     --home)
-      RW_BINDS+=("$HOME")
+      HOME_ACCESS=1
       shift
       ;;
     *)
@@ -63,97 +158,18 @@ fi
 
 CMD=("${@}")
 
-case "${CMD[0]}" in
-  claude)
-    RW_BINDS+=("$HOME/.claude.json" "$HOME/.claude" "$HOME/.config/claude")
-    RO_BINDS+=("$HOME/.agents")
-    ENV+=(
-      "--setenv" "CLAUDE_CONFIG_DIR" "$CLAUDE_CONFIG_DIR"
-      "--setenv" "GIT_AUTHOR_NAME" "Claude"
-      "--setenv" "GIT_AUTHOR_EMAIL" "claude@anthropic.com"
-      "--setenv" "GIT_COMMITTER_NAME" "Claude"
-      "--setenv" "GIT_COMMITTER_EMAIL" "claude@anthropic.com"
-    )
-    ;;
-  python*)
-    RO_BINDS+=("$HOME/.pythonrc.py")
-    for d in "$HOME/.local/lib"/python*; do [ -d "$d" ] && RO_BINDS+=("$d"); done
-    TMPFS_BINDS+=("$HOME/.cache/pip")
-    if [ -n "${PYTHONPATH:-}" ]; then
-      ENV+=(--setenv PYTHONPATH "$PYTHONPATH")
-      add_path_binds "$PYTHONPATH"
-    fi
-    ;;
-  perl*)
-    RO_BINDS+=("$HOME/.perlrc" "$HOME/perl5")
-    if [ -n "${PERL5LIB:-}" ]; then
-      ENV+=(--setenv PERL5LIB "$PERL5LIB")
-      add_path_binds "$PERL5LIB"
-    fi
-    ;;
-  go*)
-    RW_BINDS+=("$HOME/go" "$HOME/.cache/go-build")
-    ;;
-  lua*)
-    RO_BINDS+=("$HOME/.lua" "$HOME/.luarocks")
-    [ -n "${LUA_PATH:-}" ] && ENV+=(--setenv LUA_PATH "$LUA_PATH")
-    [ -n "${LUA_CPATH:-}" ] && ENV+=(--setenv LUA_CPATH "$LUA_CPATH")
-    ;;
-  node*|npm*|yarn*|pnpm*)
-    RO_BINDS+=("$HOME/.npmrc" "$HOME/.yarnrc")
-    TMPFS_BINDS+=("$HOME/.npm" "$HOME/.cache/yarn" "$HOME/.local/share/pnpm")
-    [ -n "${NODE_PATH:-}" ] && ENV+=(--setenv NODE_PATH "$NODE_PATH")
-    ;;
-  cargo*|rust*)
-    RO_BINDS+=("$HOME/.rustup" "$HOME/.cargo/config.toml")
-    TMPFS_BINDS+=("$HOME/.cargo/registry" "$HOME/.cargo/git")
-    ;;
-  ruby*|gem*|bundle*)
-    RO_BINDS+=("$HOME/.gemrc" "$HOME/.bundle/config")
-    TMPFS_BINDS+=("$HOME/.gem")
-    ;;
-  java*|mvn*|gradle*)
-    RO_BINDS+=("$HOME/.m2/settings.xml")
-    TMPFS_BINDS+=("$HOME/.m2/repository" "$HOME/.gradle/caches")
-    ;;
-  ssh*|git*|jj)
-    RO_BINDS+=("$HOME/.ssh" "$HOME/.config/git" "$HOME/.config/jj")
-    if [ -n "${SSH_AUTH_SOCK:-}" ]; then
-      RW_BINDS+=("$SSH_AUTH_SOCK")
-      ENV+=(--setenv SSH_AUTH_SOCK "$SSH_AUTH_SOCK")
-    fi
-    ;;
-  curl*)
-    RO_BINDS+=("$HOME/.curlrc")
-    ;;
-  vi|vim|nvim)
-    RO_BINDS+=("$HOME/.vimrc" "$HOME/.vim" "$HOME/.config/nvim" "$HOME/.local/share/nvim")
-    TMPFS_BINDS+=("$HOME/.local/state/nvim" "$HOME/.cache/nvim")
-    ;;
-  bat*|delta*)
-    RO_BINDS+=("$HOME/.config/bat" "$HOME/.config/delta")
-    ;;
-  bash|sh|dash)
-    RO_BINDS+=("$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile" "$HOME/.inputrc")
-    ;;
-  zsh)
-    RO_BINDS+=("$HOME/.zshrc" "$HOME/.zshenv" "$HOME/.zprofile" "$HOME/.zlogin" "$HOME/.profile" "$HOME/.inputrc")
-    ;;
-  fish)
-    RO_BINDS+=("$HOME/.config/fish")
-    ;;
-  ksh)
-    RO_BINDS+=("$HOME/.kshrc" "$HOME/.profile")
-    ;;
-  tcsh|csh)
-    RO_BINDS+=("$HOME/.tcshrc" "$HOME/.cshrc" "$HOME/.login")
-    ;;
-  pwsh)
-    RO_BINDS+=("$HOME/.config/powershell")
-    ;;
-esac
+if [ ! -f "$CONFIG_DIR/default" ]; then
+  echo "sbox: missing config file: $CONFIG_DIR/default" >&2
+  exit 1
+fi
+# Mounted first so the config can still hide or protect parts of $HOME
+if [ -n "$HOME_ACCESS" ]; then
+  add_mount rw "$HOME"
+fi
+load_config "$CONFIG_DIR/default"
 
-[ -n "${CARGO_TARGET_DIR:-}" ] && ENV+=(--setenv CARGO_TARGET_DIR "$CARGO_TARGET_DIR")
+CMD_CONFIG="$(command_config "${CMD[0]}")"
+[ -n "$CMD_CONFIG" ] && load_config "$CMD_CONFIG"
 
 # Resolve binary path BEFORE entering sandbox
 BIN="$(command -v "${CMD[0]}" || true)"
@@ -163,76 +179,29 @@ if [ -z "$BIN" ]; then
 fi
 
 if [ -L "$BIN" ]; then
-  BIN="$(readlink "$BIN")"
+  BIN="$(realpath "$BIN")"
 fi
 
-RO_BINDS+=("$BIN")
-
-add_path_binds() {
-  local path_val="$1"
-  [ -z "$path_val" ] && return
-  IFS=':' read -ra ADDR <<< "$path_val"
-  for p in "${ADDR[@]}"; do
-    if [ -L "$p" ]; then
-      p="$(readlink "$p")"
-    fi
-    if [ -d "$p" ]; then
-      RO_BINDS+=("$p")
-    fi
-  done
-}
+add_mount r "$BIN"
 
 if [ "$WORKSPACE" != "$HOME" ]; then
-  RW_BINDS+=("$WORKSPACE")
+  add_mount rw "$WORKSPACE"
 
   GIT_DIR="$WORKSPACE/.git"
   if [ -f "$GIT_DIR" ]; then
     LINKED_GIT="$(grep '^gitdir:' "$GIT_DIR" | cut -d' ' -f2)"
     # Resolve relative paths
-    RO_BINDS+=("$(realpath "$LINKED_GIT/../..")")
+    add_mount r "$(realpath "$LINKED_GIT/../..")"
   fi
 fi
-
-add_path_binds "${CPATH:-}"
-add_path_binds "${CPLUS_INCLUDE_PATH:-}"
-add_path_binds "${C_INCLUDE_PATH:-}"
-add_path_binds "${LD_LIBRARY_PATH:-}"
-add_path_binds "${LIBRARY_PATH:-}"
-add_path_binds "${OBJ_INCLUDE_PATH:-}"
-add_path_binds "${PATH:-}"
-
-# Pass through these variables if they are set
-[ -n "${CPATH:-}" ] && ENV+=(--setenv CPATH "$CPATH")
-[ -n "${CPLUS_INCLUDE_PATH:-}" ] && ENV+=(--setenv CPLUS_INCLUDE_PATH "$CPLUS_INCLUDE_PATH")
-[ -n "${C_INCLUDE_PATH:-}" ] && ENV+=(--setenv C_INCLUDE_PATH "$C_INCLUDE_PATH")
-[ -n "${LD_LIBRARY_PATH:-}" ] && ENV+=(--setenv LD_LIBRARY_PATH "$LD_LIBRARY_PATH")
-[ -n "${LIBRARY_PATH:-}" ] && ENV+=(--setenv LIBRARY_PATH "$LIBRARY_PATH")
-[ -n "${OBJ_INCLUDE_PATH:-}" ] && ENV+=(--setenv OBJ_INCLUDE_PATH "$OBJ_INCLUDE_PATH")
-[ -n "${PATH:-}" ] && ENV+=(--setenv PATH "$PATH")
-
-bind_args=()
-
-for p in "${TMPFS_BINDS[@]}"; do
-  bind_args+=(--tmpfs "$p")
-done
-
-for p in "${RO_BINDS[@]}"; do
-  [ -e "$p" ] && bind_args+=(--ro-bind "$p" "$p")
-done
-
-for p in "${RW_BINDS[@]}"; do
-  [ -e "$p" ] && bind_args+=(--bind "$p" "$p")
-done
 
 exec bwrap \
   --unshare-all \
   --share-net \
   "${ENV[@]}" \
-  "${bind_args[@]}" \
   --dev /dev \
   --proc /proc \
-  --tmpfs /tmp \
-  --tmpfs /run \
+  "${MOUNTS[@]}" \
   --chdir "$WORKSPACE" \
   --setenv HOME "$HOME" \
   -- "${CMD[@]}"

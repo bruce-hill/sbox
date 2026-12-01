@@ -1,0 +1,5 @@
+r ~/.bashrc
+r ~/.bash_profile
+r ~/.bash_login
+r ~/.profile
+r ~/.inputrc

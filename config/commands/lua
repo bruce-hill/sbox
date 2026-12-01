@@ -1,0 +1,4 @@
+r ~/.lua
+r ~/.luarocks
+env LUA_PATH
+env LUA_CPATH

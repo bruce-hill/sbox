@@ -1,0 +1,6 @@
+r ~/.vimrc
+r ~/.vim
+r ~/.config/nvim
+r ~/.local/share/nvim
+tmpfs ~/.local/state/nvim
+tmpfs ~/.cache/nvim

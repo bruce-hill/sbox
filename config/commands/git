@@ -1,0 +1,5 @@
+r ~/.ssh
+r ~/.config/git
+r ~/.config/jj
+rwpath SSH_AUTH_SOCK
+env SSH_AUTH_SOCK

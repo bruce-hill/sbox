@@ -1,0 +1,52 @@
+# Applied to every command run through sbox.
+#
+# Directives:
+#   r PATH          Read-only bind (skipped if PATH doesn't exist)
+#   rw PATH         Read-write bind (skipped if PATH doesn't exist)
+#   tmpfs PATH      Empty, writable tmpfs mounted at PATH
+#   rpath VAR [DEFAULT]   Read-only bind each path in colon-separated $VAR
+#                         (or DEFAULT if $VAR is unset or empty)
+#   rwpath VAR [DEFAULT]  Like rpath, but read-write
+#   env VAR         Pass $VAR through to the sandbox if it is set
+#   env VAR=VALUE   Set VAR to VALUE inside the sandbox
+#   include NAME    Also load commands/NAME
+#
+# PATH and DEFAULT may start with ~. VALUE is used literally.
+# Mounts are applied in order, so later lines (and commands/NAME) go on top of
+# earlier ones, e.g. a tmpfs inside a directory that was bound read-only.
+
+tmpfs /tmp
+tmpfs /run
+
+r /usr
+r /bin
+r /lib
+r /lib64
+r /etc
+r /opt
+r /var/lib
+r /sys/class/power_supply
+r /sys/devices
+r ~/.gitconfig
+r ~/.local/lib
+r ~/.local/bin
+r ~/.local/libexec
+r ~/.local/include
+r ~/.local/share
+
+rpath CPATH
+rpath CPLUS_INCLUDE_PATH
+rpath C_INCLUDE_PATH
+rpath LD_LIBRARY_PATH
+rpath LIBRARY_PATH
+rpath OBJ_INCLUDE_PATH
+rpath PATH
+
+env CPATH
+env CPLUS_INCLUDE_PATH
+env C_INCLUDE_PATH
+env LD_LIBRARY_PATH
+env LIBRARY_PATH
+env OBJ_INCLUDE_PATH
+env PATH
+env CARGO_TARGET_DIR

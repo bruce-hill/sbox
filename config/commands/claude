@@ -1,0 +1,10 @@
+rw ~/.claude.json
+rwpath CLAUDE_CONFIG_DIR ~/.claude
+r ~/.agents
+r ~/.config/agents
+r ~/.luarocks
+env CLAUDE_CONFIG_DIR
+env GIT_AUTHOR_NAME=Claude
+env GIT_AUTHOR_EMAIL=claude@anthropic.com
+env GIT_COMMITTER_NAME=Claude
+env GIT_COMMITTER_EMAIL=claude@anthropic.com

@@ -1,0 +1,4 @@
+r ~/.pythonrc.py
+tmpfs ~/.cache/pip
+rpath PYTHONPATH
+env PYTHONPATH

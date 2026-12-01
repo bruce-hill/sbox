@@ -1,0 +1,3 @@
+r ~/.m2/settings.xml
+tmpfs ~/.m2/repository
+tmpfs ~/.gradle/caches

@@ -1,0 +1,4 @@
+r ~/.perlrc
+r ~/perl5
+rpath PERL5LIB
+env PERL5LIB

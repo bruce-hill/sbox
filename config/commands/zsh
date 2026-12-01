@@ -1,0 +1,6 @@
+r ~/.zshrc
+r ~/.zshenv
+r ~/.zprofile
+r ~/.zlogin
+r ~/.profile
+r ~/.inputrc

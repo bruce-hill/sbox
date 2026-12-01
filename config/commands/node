@@ -1,0 +1,6 @@
+r ~/.npmrc
+r ~/.yarnrc
+tmpfs ~/.npm
+tmpfs ~/.cache/yarn
+tmpfs ~/.local/share/pnpm
+env NODE_PATH

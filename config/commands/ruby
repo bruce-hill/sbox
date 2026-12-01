@@ -1,0 +1,3 @@
+r ~/.gemrc
+r ~/.bundle/config
+tmpfs ~/.gem

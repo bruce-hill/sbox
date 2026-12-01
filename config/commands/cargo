@@ -1,0 +1,4 @@
+r ~/.rustup
+r ~/.cargo/config.toml
+tmpfs ~/.cargo/registry
+tmpfs ~/.cargo/git
