@@ -1,6 +1,7 @@
 rwpath CODEX_HOME ~/.codex
 r ~/.agents
 r ~/.config/agents
+r ~/.luarocks
 env CODEX_HOME
 env OPENAI_API_KEY
 env GIT_AUTHOR_NAME=Codex
