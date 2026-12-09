@@ -1,0 +1,9 @@
+rwpath CODEX_HOME ~/.codex
+r ~/.agents
+r ~/.config/agents
+env CODEX_HOME
+env OPENAI_API_KEY
+env GIT_AUTHOR_NAME=Codex
+env GIT_AUTHOR_EMAIL=codex@openai.com
+env GIT_COMMITTER_NAME=Codex
+env GIT_COMMITTER_EMAIL=codex@openai.com
